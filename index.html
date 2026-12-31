@@ -177,7 +177,7 @@ function draw(t) {
   // 0–1.6s: lời nhắn
   if (t < 2.8) {
     g.globalAlpha = 1 - seg(t, 2, 2.8);
-    text(FROM ? `${TO}, ${FROM} sent you a rocket` : `${TO}, you got a rocket`, W / 2, 55, 34, "#fff1cf");
+    text(FROM ? `${TO}, ${FROM} sent you a rocket` : "Hey!  You got a firework!", W / 2, 55, 34, "#fff1cf");
     g.globalAlpha = 1;
   }
 
