@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Shrikhand&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;min-height:100svh;padding:clamp(24px,5vh,48px) 16px;display:flex;flex-direction:column;align-items:center;gap:18px;background:#0b0b0d;color:#eee;font-family:system-ui,sans-serif}
+  h1{margin:0;text-align:center;font-weight:400;font-size:clamp(24px,5vw,40px)}
+  canvas{display:block;width:100%;height:auto;aspect-ratio:3/2;cursor:pointer;border-radius:12px}
+  button,.upload-button{min-height:42px;background:#1b1b20;color:#eee;border:1px solid #333;border-radius:20px;padding:9px 22px;cursor:pointer;font:inherit}
+  button:hover,.upload-button:hover{background:#292930}
+  button:focus-visible,.upload-button:focus-within,input:focus-visible{outline:2px solid #ffd36a;outline-offset:3px}
+  .stage,.music-panel{width:min(100%,720px)}
+  .stage{display:flex;flex-direction:column;align-items:center;gap:14px}
+  .music-panel{padding:18px;background:#141418;border:1px solid #29292f;border-radius:16px}
+  .music-panel h2{margin:0 0 4px;font-size:18px}
+  .music-hint,.music-status{margin:0;color:#aaa;font-size:14px}
+  .music-form{display:flex;gap:10px;margin-top:14px}
+  .music-form input[type="url"]{min-width:0;flex:1;height:42px;padding:0 14px;color:#eee;background:#0b0b0d;border:1px solid #38383f;border-radius:10px;font:inherit}
+  .music-form button{border-radius:10px}
+  .music-options{display:flex;align-items:center;gap:12px;margin-top:12px}
+  .upload-button{display:inline-flex;align-items:center;justify-content:center}
+  .upload-button input{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+  .music-status{min-height:20px;margin-top:12px}
+  audio{display:block;width:100%;margin-top:14px}
+  body{padding:0 0 24px;gap:14px}
+  .stage{width:100%}
+  canvas{width:100%;height:max(360px,calc(100svh - 370px));aspect-ratio:auto;border-radius:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  .music-panel{width:min(calc(100% - 24px),720px)}
+  audio[hidden]{display:none}
+  @media(orientation:portrait) and (max-width:900px){canvas{height:min(125vw,75svh)}}
+  @media(max-width:480px){
+    body{padding:0 0 16px}
+    .music-panel{padding:16px}
+    .music-form{flex-direction:column}
+    .music-form button{width:100%}
+    .music-options{align-items:flex-start;flex-direction:column}
+  }
+</style>
+</head>
+<body>
+<main class="stage">
+  <canvas id="c" width="720" height="480" tabindex="0" aria-label="Hoạt cảnh pháo hoa. Kéo que diêm đến dây ngòi, hoặc nhấn Enter."></canvas>
+  <button id="replay" type="button">Chạy lại</button>
+</main>
+<section class="music-panel" aria-labelledby="music-title">
+  <h2 id="music-title">Nhạc nền</h2>
+  <p class="music-hint">Dán liên kết trực tiếp đến tệp âm thanh hoặc chọn tệp từ thiết bị.</p>
+  <form class="music-form" id="music-form" novalidate>
+    <input id="music-url" type="url" placeholder="https://example.com/music.mp3" aria-label="URL">
+    <button type="submit">Dùng URL</button>
+  </form>
+  <div class="music-options">
+    <label class="upload-button">Tải tệp lên
+      <input id="music-file" type="file" accept="audio/*" aria-label="Chọn tệp nhạc">
+    </label>
+  </div>
+  <p class="music-status" id="music-status" role="status" aria-live="polite">Chưa có nhạc được chọn.</p>
+  <audio id="music-player" controls hidden></audio>
+</section>
+<script>
+// ===== CHỈNH Ở ĐÂY =====
+const TO = "An", FROM = "";
+const OLD_YEAR = "2026", NEW_YEAR = "2027";
+const END = 9;               // dừng ở giây thứ 9
+// =======================
+
+const cv = document.getElementById("c"), g = cv.getContext("2d");
+const W = 720, H = 480, TAU = Math.PI * 2;
+const clamp = v => Math.max(0, Math.min(1, v));
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const lerp = (a, b, k) => a + (b - a) * k;
+const ease = k => 1 - Math.pow(1 - k, 3);
+const rnd = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+
+const rect = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+const dot = (x, y, r, c, a = 1) => { g.globalAlpha = a; g.fillStyle = c; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); g.globalAlpha = 1; };
+function glow(x, y, r, a = 1) {
+  const q = g.createRadialGradient(x, y, 0, x, y, r);
+  q.addColorStop(0, `rgba(255,190,80,${.8 * a})`); q.addColorStop(1, "rgba(255,150,40,0)");
+  g.fillStyle = q; g.fillRect(x - r, y - r, r * 2, r * 2);
+}
+function text(s, x, y, size, color) {
+  g.font = `${size}px Shrikhand, Georgia, serif`; g.textAlign = "center"; g.fillStyle = color; g.fillText(s, x, y);
+}
+
+// Bầu trời và thành phố
+function background() {
+  const q = g.createLinearGradient(0, -off, 0, H);
+  q.addColorStop(0, "#0b1424"); q.addColorStop(1, "#38536a");
+  g.fillStyle = q; g.fillRect(-offx, -off, lw, H + off);
+  for (let i = 0; i < lw / 10; i++) dot(rnd(i) * lw - offx, rnd(i + 99) * (300 + off) - off, 1, "#fff", .15 + rnd(i + 7) * .4);
+  for (let x = -offx, i = 0; x < W + offx; i++) {
+    const w = 30 + rnd(i + 3) * 45, h = 35 + rnd(i + 11) * 80;
+    rect(x, H - 30 - h, w, h, "#243a50");
+    for (let k = 0; k < 6; k++) rect(x + 5 + rnd(i * 9 + k) * (w - 12), H - 30 - h + 8 + rnd(i * 7 + k) * (h - 15), 3, 4, "#8fa5b0");
+    x += w + 3;
+  }
+  rect(-offx, H - 30, lw, 30, "#56646f"); rect(-offx, H - 30, lw, 4, "#a9b4bb");
+}
+
+// Ngòi nổ (đường cong Bezier)
+const P = [[500, 438], [420, 340], [360, 500], [277, 400]];
+const bez = k => [0, 1].map(j => (1-k)**3*P[0][j] + 3*(1-k)**2*k*P[1][j] + 3*(1-k)*k*k*P[2][j] + k**3*P[3][j]);
+function fuse(burn) {
+  g.strokeStyle = "#d9c9a0"; g.lineWidth = 4; g.beginPath();
+  for (let i = Math.round(burn * 60); i <= 60; i++) g.lineTo(...bez(i / 60));
+  g.stroke();
+}
+
+function matchBox() {
+  rect(504, 390, 55, 60, "#b8422a"); rect(510, 396, 43, 48, "#e5793a");
+  dot(531, 418, 13, "#ffd36a"); text("", 531, 441, 11, "#fff");
+}
+function matchStick(x, y, lit, t) {
+  g.strokeStyle = "#e8c48a"; g.lineWidth = 5; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 45, y + 32); g.stroke();
+  dot(x, y, 5, "#8c2f22");
+  if (lit) { glow(x, y, 55); dot(x, y - 7 + Math.sin(t * 30) * 2, 7, "#ffb52e"); dot(x, y - 5, 3, "#fff3c4"); }
+}
+
+function rocket(x, y) {   // (x, y) = đáy thân tên lửa
+  rect(x - 3, y, 6, 65, "#a9783f");
+  rect(x - 18, y - 90, 36, 90, "#efe6d2");
+  for (let i = 0; i < 3; i++) rect(x - 18, y - 82 + i * 30, 36, 13, i == 1 ? "#3f8b6a" : "#d9503a");
+  g.fillStyle = "#f0a93c"; g.beginPath(); g.moveTo(x, y - 135); g.lineTo(x + 24, y - 88); g.lineTo(x - 24, y - 88); g.fill();
+}
+
+function burst(x, y, p, R, n, seed) {
+  if (p <= 0 || p >= 1) return;
+  for (let i = 0; i < n; i++) {
+    const a = rnd(seed + i) * TAU, d = R * ease(p) * (.25 + .75 * rnd(seed + i + 500));
+    dot(x + Math.cos(a) * d, y + Math.sin(a) * d + 60 * p * p, 1.2 + rnd(i) * 1.5,
+        ["#ffd36a", "#fff1cf", "#f08a3c"][i % 3], 1 - p * p);
+  }
+}
+
+// Lấy mẫu chữ thành các hạt
+let digits = [], newDigit = [];
+function sample(ch, cx) {
+  const o = document.createElement("canvas"); o.width = W; o.height = H;
+  const c = o.getContext("2d", { willReadFrequently: true });
+  c.font = "170px Shrikhand, Georgia, serif"; c.textAlign = "center"; c.fillText(ch, cx, 210);
+  const d = c.getImageData(0, 0, W, H).data, out = [];
+  for (let y = 40; y < 260; y += 4) for (let x = 0; x < W; x += 4)
+    if (d[(y * W + x) * 4 + 3] > 128) out.push([x, y]);
+  return out;
+}
+function build() {
+  g.font = "170px Shrikhand, Georgia, serif";
+  const widths = [...OLD_YEAR].map(ch => g.measureText(ch).width);
+  let x = (W - widths.reduce((a, b) => a + b, 0)) / 2;
+  const centers = widths.map(w => (x += w) - w / 2);
+  digits = [...OLD_YEAR].map((ch, i) => sample(ch, centers[i]));
+  newDigit = sample(NEW_YEAR.at(-1), centers.at(-1));
+}
+function particles(pts, k, sx, sy, seed) {
+  pts.forEach(([tx, ty], i) => {
+    const r = rnd(seed + i), a = rnd(seed + i + 40) * TAU, e = ease(clamp(k * 1.4 - r * .4));
+    const x = lerp(sx + Math.cos(a) * 270 * r, tx, e), y = lerp(sy + Math.sin(a) * 220 * r, ty, e);
+    dot(x, y, 2.4, ty < 130 ? "#fff0cf" : ty < 170 ? "#f6cd78" : "#eb9a45");
+  });
+}
+
+function draw(t) {
+  background();
+
+  // 0–1.6s: lời nhắn
+  if (t < 2.8) {
+    g.globalAlpha = 1 - seg(t, 2, 2.8);
+    text(FROM ? `${TO}, ${FROM} sent you a rocket` : `${TO}, you got a rocket`, W / 2, 55, 34, "#fff1cf");
+    g.globalAlpha = 1;
+  }
+
+  // 0–4.3s: bệ phóng, ngòi nổ, que diêm
+  const burn = seg(t, 2, 3.8);
+  if (t < 4.8) {
+    g.globalAlpha = 1 - seg(t, 4.3, 4.8);
+    rect(245, 385, 36, 65, "#5d7a68"); matchBox(); fuse(burn);
+    g.globalAlpha = 1;
+  }
+  if (mode === "idle") {
+    const [fx, fy] = P[0], r = 14 + Math.sin(clock * 5) * 4;
+    g.strokeStyle = "#ffd36a"; g.lineWidth = 2; g.beginPath(); g.arc(fx, fy, r, 0, TAU); g.stroke();
+    matchStick(match.x, match.y, match.lit, clock);
+    g.font = "18px system-ui, sans-serif"; g.textAlign = "center"; g.fillStyle = "#dfe6ee";
+    g.fillText("Kéo que diêm đến đầu dây ngòi", W / 2, 95);
+  } else if (t < 2.4) {
+    g.globalAlpha = 1 - seg(t, 2, 2.4);
+    matchStick(P[0][0] + seg(t, 2, 2.4) * 60, P[0][1] - seg(t, 2, 2.4) * 40, true, t);
+    g.globalAlpha = 1;
+  }
+  if (t >= 2 && t < 3.8) {
+    const [x, y] = bez(burn); glow(x, y, 45); dot(x, y, 5, "#fff1b0");
+    for (let i = 0; i < 8; i++) { const n = Math.floor(t * 20) * 8 + i; dot(x + rnd(n) * 30 - 15, y + rnd(n + 1) * 30 - 15, 1.5, "#ffc24d"); }
+  }
+
+  // Tên lửa: 3.8s châm lửa, 4.2–5.3s bay
+  if (t < 5.3) {
+    const fly = seg(t, 4, 5.3), y = lerp(385, 190, fly * fly), x = 263 + fly * fly * 100;
+    if (t > 3.8) {
+      glow(x, y + 30, 100);
+      for (let i = 0; i < 90; i++) {
+        const k = (rnd(i) + t * 2) % 1;
+        dot(x - fly * k * 50 + (rnd(i + 5) - .5) * 25 * k, y + 15 + k * (40 + fly * 190), 3 * (1 - k) + .5, k < .3 ? "#fff1b0" : "#f59a30", 1 - k);
+      }
+    }
+    rocket(x, y);
+  }
+
+  // 5.3s: nổ
+  if (t >= 5.3 && t < 6.3) {
+    const p = seg(t, 5.3, 6.3);
+    glow(363, 160, 380, 1 - p);
+    burst(363, 160, p, 320, 800, 1);
+    g.strokeStyle = `rgba(255,240,200,${.6 * (1 - p)})`; g.lineWidth = 3;
+    g.beginPath(); g.arc(363, 160, ease(p) * 280, 0, TAU); g.stroke();
+  }
+
+  // 5.8–6.8s: hạt ghép thành năm cũ
+  if (t >= 5.8) {
+    const k = seg(t, 5.8, 6.8), last = digits.length - 1;
+    digits.forEach((pts, i) => { if (i < last || t < 7.3) particles(pts, k, 360, 160, i * 1000); });
+    // 7.3s: số cuối nổ tung, 7.6–8.6s: số mới xuất hiện
+    if (t >= 7.3) {
+      const [x, y] = digits[last][Math.floor(digits[last].length / 2)];
+      glow(x, y, 180, 1 - seg(t, 7.3, 8)); burst(x, y, seg(t, 7.3, 8.3), 200, 450, 77);
+    }
+    if (t >= 7.6) particles(newDigit, seg(t, 7.6, 8.6), digits[last][0][0] + 30, 150, 9000);
+  }
+}
+
+let mode = "idle", start = 0, clock = 0, raf = 0, off = 0, offx = 0, lw = W;
+let shots = [], shotCount = 0, dragId = null, grab = { x: 0, y: 0 };
+const match = { x: 600, y: 385, lit: false };
+
+function render(now) {
+  raf = 0;
+  clock = now / 1000;
+  let t = 0;
+  if (mode === "run") {
+    start ||= now;
+    t = Math.min(2 + (now - start) / 1000, END);
+    if (t >= END) mode = "done";
+  }
+  if (mode === "done") t = END;
+
+  const k = cv.width / lw;
+  g.setTransform(k, 0, 0, k, offx * k, off * k);
+  draw(t);
+
+  if (mode === "done") {
+    shots = shots.filter(s => clock - s.born < 1.6);
+    for (const s of shots) {
+      const p = Math.max(0.001, (clock - s.born) / 1.6);
+      glow(s.x, s.y, 150, Math.max(0, 1 - p * 2.5));
+      burst(s.x, s.y, p, 170, 220, s.seed);
+    }
+    if (!shotCount) {
+      g.font = "18px system-ui, sans-serif"; g.textAlign = "center"; g.fillStyle = "#fff1cf";
+      g.fillText("Chạm vào bầu trời để bắn pháo hoa", W / 2, 300);
+    }
+  }
+  if (mode !== "done" || shots.length) wake();
+}
+function wake() { raf ||= requestAnimationFrame(render); }
+
+function reset() {
+  mode = "idle"; start = 0; shots = []; shotCount = 0; dragId = null;
+  Object.assign(match, { x: 600, y: 385, lit: false });
+  cv.style.touchAction = "none";
+  wake();
+}
+function ignite() {
+  mode = "run"; start = 0; dragId = null;
+  cv.style.touchAction = "manipulation";
+  wake();
+}
+function firework(x, y) {
+  shots.push({ x, y, born: performance.now() / 1000, seed: ++shotCount * 997 });
+  if (shots.length > 8) shots.shift();   // giới hạn để máy yếu không giật
+  wake();
+}
+
+// Đổi toạ độ màn hình sang toạ độ trong cảnh
+function point(e) {
+  const r = cv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * lw / r.width - offx, y: (e.clientY - r.top) * (H + off) / r.height - off };
+}
+cv.addEventListener("pointerdown", e => {
+  const p = point(e);
+  if (mode === "done") { firework(p.x, p.y); return; }
+  if (mode !== "idle" || dragId !== null) return;
+  // chạm gần thân que diêm là cầm được
+  const k = clamp(((p.x - match.x) * 45 + (p.y - match.y) * 32) / (45 * 45 + 32 * 32));
+  if (Math.hypot(p.x - match.x - 45 * k, p.y - match.y - 32 * k) > 60) return;
+  dragId = e.pointerId; match.lit = true;
+  grab = { x: match.x - p.x, y: match.y - p.y };
+  cv.setPointerCapture(dragId);
+  cv.style.cursor = "grabbing";
+});
+cv.addEventListener("pointermove", e => {
+  if (e.pointerId !== dragId) return;
+  const p = point(e);
+  match.x = Math.max(10 - offx, Math.min(W + offx - 10, p.x + grab.x));
+  match.y = Math.max(10 - off, Math.min(H - 10, p.y + grab.y));
+  if (Math.hypot(match.x - P[0][0], match.y - P[0][1]) < 24) { cv.style.cursor = "pointer"; ignite(); }
+});
+const release = e => { if (e.pointerId === dragId) { dragId = null; cv.style.cursor = "pointer"; } };
+cv.addEventListener("pointerup", release);
+cv.addEventListener("pointercancel", release);
+cv.addEventListener("keydown", e => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  e.preventDefault();
+  if (mode === "idle") ignite();
+  else if (mode === "done") firework(100 - offx + Math.random() * (lw - 200), 60 + Math.random() * 200);
+});
+document.getElementById("replay").onclick = reset;
+
+function resize() {
+  const cw = cv.clientWidth, ch = cv.clientHeight;
+  if (!cw || !ch) return;
+  lw = Math.max(W, H * cw / ch);
+  const lh = Math.max(H, W * ch / cw);
+  offx = (lw - W) / 2; off = lh - H;
+  const k = Math.min(cw * (devicePixelRatio || 1), 1920) / lw;   // giới hạn để không giật
+  cv.width = Math.round(lw * k); cv.height = Math.round(lh * k);
+  wake();
+}
+addEventListener("resize", resize);
+
+const musicForm = document.getElementById("music-form");
+const musicUrl = document.getElementById("music-url");
+const musicFile = document.getElementById("music-file");
+const musicPlayer = document.getElementById("music-player");
+const musicStatus = document.getElementById("music-status");
+let uploadedMusicUrl = "";
+
+function playMusic(src, message, newUploadedMusicUrl = "") {
+  if (uploadedMusicUrl) {
+    URL.revokeObjectURL(uploadedMusicUrl);
+  }
+  uploadedMusicUrl = newUploadedMusicUrl;
+  musicPlayer.src = src;
+  musicPlayer.hidden = false;
+  musicPlayer.load();
+  musicStatus.textContent = message;
+}
+
+musicForm.addEventListener("submit", event => {
+  event.preventDefault();
+  let url;
+  try {
+    url = new URL(musicUrl.value.trim());
+  } catch {
+    musicStatus.textContent = "Vui lòng nhập một URL hợp lệ.";
+    return;
+  }
+  if (!["http:", "https:"].includes(url.protocol)) {
+    musicStatus.textContent = "URL phải bắt đầu bằng http:// hoặc https://.";
+    return;
+  }
+  playMusic(url.href, "Đang tải từ URL…");
+});
+
+musicFile.addEventListener("change", () => {
+  const file = musicFile.files[0];
+  if (!file) return;
+  if (file.type && !file.type.startsWith("audio/")) {
+    musicStatus.textContent = "Tệp đã chọn không phải là tệp âm thanh.";
+    musicFile.value = "";
+    return;
+  }
+  const fileUrl = URL.createObjectURL(file);
+  playMusic(fileUrl, `Đã chọn: ${file.name}`, fileUrl);
+});
+
+musicPlayer.addEventListener("canplay", () => {
+  musicStatus.textContent = "Nhạc đã sẵn sàng. Nhấn nút phát để nghe.";
+});
+musicPlayer.addEventListener("error", () => {
+  musicStatus.textContent = "Không thể tải hoặc phát. Hãy kiểm tra URL hay định dạng tệp.";
+});
+
+// Chờ font tải (tối đa 2 giây) rồi mới chạy
+Promise.race([document.fonts.load("170px Shrikhand"), new Promise(r => setTimeout(r, 2000))])
+  .catch(() => {}).then(() => { build(); resize(); reset(); });
+</script>
+</body>
+</html>
